@@ -44,3 +44,12 @@ def entity_reg(hass):
 def calls(hass):
     """Track calls to a mock service."""
     return async_mock_service(hass, "test", "automation")
+
+
+@pytest.fixture(name="addon_streams", autouse=True)
+def addon_streams_fixture():
+    """Stand in for the go2rtc add-on, which does not answer by default."""
+    with patch(
+        "custom_components.birdbuddy.live_wake._async_streams", return_value=None
+    ) as streams:
+        yield streams

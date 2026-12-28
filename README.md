@@ -107,6 +107,30 @@ the `go2rtc` integration that Home Assistant sets up by default.
 - The still picture is the latest visitor. On a dashboard, leave the card's
   camera view on "auto", because "live" starts the feeder on every page load.
 
+### Apple Home and other RTSP viewers
+
+Programs that play RTSP, such as [Scrypted][scrypted], can open the live view
+through the [go2rtc add-on][go2rtc-addon]. Opening the stream wakes the feeder.
+
+1. Install and start the go2rtc add-on, version 1.9.13 or newer, on the same
+   machine as Home Assistant. Keep its API on port 1984, without a password.
+2. Within about ten minutes, or after restarting Home Assistant,
+   "Add ... to the go2rtc add-on" appears under Settings > System > Repairs.
+   Add the line it shows under `streams:` in the add-on's configuration, and
+   restart the add-on.
+3. Play `rtsp://<home-assistant-ip>:8554/<name>`, where the name is the first
+   part of that line. It starts with `birdbuddy_live_`.
+
+The line contains a secret that wakes your feeder. It works only on the machine
+that runs Home Assistant, but do not share it.
+
+- The video appears once the feeder is awake, so allow for some delay.
+- The feeder stops about 35 seconds after the last viewer leaves, and after 5
+  minutes at most. After those 5 minutes, close every viewer before opening the
+  stream again.
+- Turn off prebuffering and continuous recording in the program that plays the
+  stream. Otherwise it keeps waking the feeder.
+
 ## Media
 
 Bird species and sightings that have _already been collected_ from
@@ -257,6 +281,8 @@ Assistant version tested against (see `requirements-dev.txt`).
 
 Released under the [MIT No Attribution License](LICENSE).
 
+[go2rtc-addon]: https://github.com/AlexxIT/hassio-addons
+[scrypted]: https://www.scrypted.app
 [birdbuddy]: https://mybirdbuddy.com/
 [blueprint-automations]: https://www.home-assistant.io/docs/automation/using_blueprints/#blueprint-automations
 [blueprint-import]: https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fjhansche%2Fha-birdbuddy%2Fblob%2Fmain%2Fcustom_components%2Fbirdbuddy%2Fblueprints%2Fcollect_postcard.yaml

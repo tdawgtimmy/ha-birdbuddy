@@ -32,6 +32,14 @@ from .device import BirdBuddyDevice
 from .entity import BirdBuddyMixin
 from .live_relay import SignalingRelay
 from .live_view import MAX_FAILURES, LiveView, LiveViewError
+from .live_wake import (
+    DATA_WAKE,
+    async_check_stream,
+    async_clear_stream_issue,
+    async_count_viewers,
+    async_wake_token,
+    stream_name,
+)
 
 # Stop a live view after this long. It uses battery, and the feeder cannot detect
 # birds while it is streaming.
@@ -43,6 +51,12 @@ IDLE_SECONDS = 20
 KEEP_SECONDS = 10
 # Bird Buddy signs the video address for 299 seconds. Do not reuse it near the end.
 REUSE_SECONDS = 240
+# How often to ask the go2rtc add-on for viewers, and how many times in a row it must
+# report none. Connecting takes a few seconds, during which there is no viewer yet.
+VIEWER_CHECK_SECONDS = 5
+VIEWER_CHECKS = 3
+# Stands for everybody who watches through the go2rtc add-on
+_ADDON = "go2rtc add-on"
 
 _LIMIT_MESSAGE = (
     "The live view stopped to save the feeder's battery. Open it again in a moment."
@@ -139,6 +153,9 @@ class BirdBuddyLiveCamera(BirdBuddyMixin, Camera):
         self._early: list[Any] = []
         self._watch_task: asyncio.Task | None = None
         self._idle_task: asyncio.Task | None = None
+        self._addon_task: asyncio.Task | None = None
+        self._addon_hold = False
+        self._token = ""
 
     def _go2rtc(self) -> CameraWebRTCProvider | None:
         """Find Home Assistant's go2rtc, which connects viewers to the feeder."""
@@ -148,8 +165,14 @@ class BirdBuddyLiveCamera(BirdBuddyMixin, Camera):
         return None
 
     async def async_added_to_hass(self) -> None:
-        """Stop the live view when Home Assistant stops."""
+        """Accept calls from the go2rtc add-on, and stop with Home Assistant."""
         await super().async_added_to_hass()
+        self._token = async_wake_token(
+            self.hass, self.coordinator.config_entry, self.feeder.id
+        )
+        self.hass.data[DATA_WAKE][self._token] = self
+        self._check_addon()
+        self.async_on_remove(self.coordinator.async_add_listener(self._check_addon))
 
         async def _stopping(_event: Any) -> None:
             await self._shut_down()
@@ -160,13 +183,27 @@ class BirdBuddyLiveCamera(BirdBuddyMixin, Camera):
 
     async def async_will_remove_from_hass(self) -> None:
         """Stop the live view when the camera is removed."""
+        self.hass.data[DATA_WAKE].pop(self._token, None)
+        async_clear_stream_issue(self.hass, self.feeder.id)
         await self._shut_down()
         await super().async_will_remove_from_hass()
+
+    @callback
+    def _check_addon(self) -> None:
+        """Check that the go2rtc add-on has this feeder's stream."""
+        self.hass.async_create_background_task(
+            async_check_stream(
+                self.hass, self.feeder.id, self.feeder.name, self._token
+            ),
+            "birdbuddy go2rtc add-on check",
+        )
 
     async def _shut_down(self) -> None:
         if self._viewer:
             self.close_webrtc_session(self._viewer)
         self._cancel_idle()
+        if self._addon_task:
+            self._addon_task.cancel()
         async with self._lock:
             await self._end_live()
 
@@ -191,6 +228,63 @@ class BirdBuddyLiveCamera(BirdBuddyMixin, Camera):
                 return image.content
         self.content_type = "image/svg+xml"
         return _PLACEHOLDER
+
+    async def async_wake(self) -> str:
+        """Start the live view for the go2rtc add-on.
+
+        go2rtc calls again and again while a viewer stays connected to a stream that
+        ended. After the time limit, the feeder therefore rests until they have left.
+
+        Returns:
+            The go2rtc source of the live view.
+
+        Raises:
+            HomeAssistantError: If the live view cannot start now.
+        """
+        if self._viewer not in (None, _ADDON):
+            msg = "The live view is already open on another screen."
+            raise HomeAssistantError(msg)
+        viewers = await async_count_viewers(self.hass, stream_name(self.feeder.id))
+        if viewers is None:
+            msg = "The go2rtc add-on does not say who is watching."
+            raise HomeAssistantError(msg)
+        if time.monotonic() < self._rest_until or (self._addon_hold and viewers):
+            raise HomeAssistantError(_LIMIT_MESSAGE)
+        if self._viewer not in (None, _ADDON):
+            msg = "The live view is already open on another screen."
+            raise HomeAssistantError(msg)
+
+        self._addon_hold = False
+        self._viewer = _ADDON
+        self._cancel_idle()
+        try:
+            async with self._lock:
+                await self._ensure_live()
+                source = self._source
+        except LiveViewError as err:
+            self._release(_ADDON)
+            raise HomeAssistantError(str(err)) from err
+        except BaseException:
+            self._release(_ADDON)
+            raise
+        if source is None or self._viewer != _ADDON:
+            msg = "The live view ended while it was starting."
+            raise HomeAssistantError(msg)
+        if self._addon_task is None or self._addon_task.done():
+            self._addon_task = self.hass.async_create_background_task(
+                self._watch_addon(), "birdbuddy go2rtc add-on viewers"
+            )
+        return source
+
+    async def _watch_addon(self) -> None:
+        """Let go of the go2rtc add-on once it has no viewers left."""
+        empty = 0
+        while self._viewer == _ADDON:
+            await asyncio.sleep(VIEWER_CHECK_SECONDS)
+            viewers = await async_count_viewers(self.hass, stream_name(self.feeder.id))
+            empty = empty + 1 if viewers == 0 else 0
+            if empty >= VIEWER_CHECKS:
+                self._release(_ADDON)
 
     async def async_handle_async_webrtc_offer(
         self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
@@ -340,6 +434,7 @@ class BirdBuddyLiveCamera(BirdBuddyMixin, Camera):
         self._rest_until = time.monotonic() + REST_SECONDS
         if self._viewer:
             viewer, send = self._viewer, self._send
+            self._addon_hold = viewer == _ADDON
             self.close_webrtc_session(viewer)
             if send:
                 send(WebRTCError("birdbuddy_live_view_ended", message))
