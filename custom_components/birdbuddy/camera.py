@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from functools import partial
 import json
 import time
@@ -17,7 +18,7 @@ from homeassistant.components.camera.webrtc import (
     WebRTCMessage,
     WebRTCSendMessage,
 )
-from homeassistant.components.image import async_get_image
+from homeassistant.components.image import Image, async_get_image
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant, callback
@@ -155,6 +156,7 @@ class BirdBuddyLiveCamera(BirdBuddyMixin, Camera):
         self._idle_task: asyncio.Task | None = None
         self._addon_task: asyncio.Task | None = None
         self._addon_hold = False
+        self._picture: Image | None = None
         self._token = ""
 
     def _go2rtc(self) -> CameraWebRTCProvider | None:
@@ -214,18 +216,20 @@ class BirdBuddyLiveCamera(BirdBuddyMixin, Camera):
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
-        """Show the latest visitor, without waking the feeder."""
+        """Show the latest visitor, without waking the feeder.
+
+        Bird Buddy's picture addresses expire, so the last picture is kept.
+        """
         entity_id = er.async_get(self.hass).async_get_entity_id(
             "image", DOMAIN, f"{self.feeder.id}-recent-image"
         )
         if entity_id:
-            try:
-                image = await async_get_image(self.hass, entity_id, timeout=8)
-            except HomeAssistantError:
-                pass  # no visitor yet
-            else:
-                self.content_type = image.content_type
-                return image.content
+            # This fails while there is no visitor yet, or once the address expired
+            with contextlib.suppress(HomeAssistantError):
+                self._picture = await async_get_image(self.hass, entity_id, timeout=8)
+        if self._picture:
+            self.content_type = self._picture.content_type
+            return self._picture.content
         self.content_type = "image/svg+xml"
         return _PLACEHOLDER
 

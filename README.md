@@ -130,6 +130,18 @@ that runs Home Assistant, but do not share it.
   stream again.
 - Turn off prebuffering and continuous recording in the program that plays the
   stream. Otherwise it keeps waking the feeder.
+- For a still picture that does not wake the feeder, use the latest visitor at
+  `http://127.0.0.1:8123/api/birdbuddy/picture/<name>`. It works only on the
+  machine that runs Home Assistant. If yours uses another port or HTTPS, change
+  the address to match.
+
+In Scrypted, open the camera's settings:
+
+- Under Snapshot, enter that address as the Snapshot URL, and set Snapshots from
+  Prebuffer to Disabled. Otherwise the Home app wakes the feeder for a picture,
+  or shows "No Response".
+- Under Streams, clear Prebuffered Streams, and set RTSP Parser to
+  FFmpeg (TCP). The default gives up after 10 seconds, before a slow feeder wakes.
 
 ## Media
 
