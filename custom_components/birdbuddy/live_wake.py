@@ -41,6 +41,7 @@ DOCS_URL = (
 )
 ISSUE_STREAM_MISSING = "go2rtc_stream_missing"
 _PATH = "/api/birdbuddy/live"
+_PICTURE_PATH = "/api/birdbuddy/picture"
 # Longer than the feeder may take to start, so that go2rtc gets to see the answer
 _COMMAND_SECONDS = 90
 
@@ -53,6 +54,7 @@ def async_setup_wake(hass: HomeAssistant) -> None:
     cameras: dict[str, BirdBuddyLiveCamera] = {}
     hass.data[DATA_WAKE] = cameras
     hass.http.register_view(LiveWakeView())
+    hass.http.register_view(LivePictureView())
 
 
 @callback
@@ -199,3 +201,34 @@ class LiveWakeView(HomeAssistantView):
             return web.Response(status=HTTPStatus.SERVICE_UNAVAILABLE, text=str(err))
         self._last_error = ""
         return web.Response(text=source)
+
+
+class LivePictureView(HomeAssistantView):
+    """Shows a feeder's latest visitor without waking it, for this machine only.
+
+    Scrypted asks for a still picture whenever the Home app shows the camera. The stream
+    would wake the feeder each time, so this gives it a picture from elsewhere. The name
+    is the one that already opens the live stream, so it needs no further secret.
+    """
+
+    url = f"{_PICTURE_PATH}/{{name}}"
+    name = "api:birdbuddy:picture"
+    requires_auth = False
+
+    async def get(self, request: web.Request, name: str) -> web.Response:
+        """Return the picture.
+
+        Args:
+            request: The request.
+            name: The name of the feeder's stream in the go2rtc add-on.
+
+        Returns:
+            The picture, or an empty answer if there is no such feeder.
+        """
+        hass = request.app[KEY_HASS]
+        if _is_local(hass, request):
+            for camera in hass.data[DATA_WAKE].values():
+                if stream_name(camera.feeder.id) == name:
+                    picture = await camera.async_camera_image()
+                    return web.Response(body=picture, content_type=camera.content_type)
+        return web.Response(status=HTTPStatus.NOT_FOUND)

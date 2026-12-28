@@ -3,8 +3,9 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+from homeassistant.components.image import Image
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -15,6 +16,7 @@ from custom_components.birdbuddy.const import DOMAIN
 from custom_components.birdbuddy.device import BirdBuddyDevice
 from custom_components.birdbuddy.live_wake import (
     DATA_WAKE,
+    LivePictureView,
     LiveWakeView,
     async_check_stream,
     async_count_viewers,
@@ -237,3 +239,30 @@ async def test_view(hass, hass_client_no_auth, monkeypatch, caplog):
 def test_view_refuses_other_machines(hass, remote):
     """Only loopback addresses count as this machine."""
     assert not live_wake._is_local(hass, MagicMock(remote=remote))
+
+
+async def test_picture_view(hass, hass_client_no_auth, camera, client, monkeypatch):
+    """The still picture outlives its address, stays local, and wakes nothing."""
+    assert await async_setup_component(hass, "http", {})
+    hass.data[DATA_WAKE] = {"token": camera}
+    hass.http.register_view(LivePictureView())
+    http = await hass_client_no_auth()
+    path = f"/api/birdbuddy/picture/{_NAME}"
+    # Scrypted shows "No Response" without a picture, so there always is one
+    assert (await http.get(path)).content_type == "image/svg+xml"
+
+    er.async_get(hass).async_get_or_create(
+        "image", DOMAIN, f"{_FEEDER_ID}-recent-image"
+    )
+    get_image = AsyncMock(return_value=Image("image/jpeg", b"bird"))
+    monkeypatch.setattr(camera_module, "async_get_image", get_image)
+    response = await http.get(path)
+    assert (response.content_type, await response.read()) == ("image/jpeg", b"bird")
+
+    get_image.side_effect = HomeAssistantError
+    assert await (await http.get(path)).read() == b"bird"
+    assert (await http.get("/api/birdbuddy/picture/other")).status == 404
+
+    monkeypatch.setattr(live_wake, "_is_local", lambda *_: False)
+    assert (await http.get(path)).status == 404
+    assert client.calls == []
