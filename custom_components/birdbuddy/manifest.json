@@ -8,7 +8,9 @@
     "@jhansche"
   ],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": [
+    "http"
+  ],
   "documentation": "https://github.com/jhansche/ha-birdbuddy/blob/main/README.md",
   "homekit": {},
   "iot_class": "cloud_polling",

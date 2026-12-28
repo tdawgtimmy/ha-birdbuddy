@@ -76,6 +76,10 @@
     "legacy_postcard_event": {
       "title": "Automation uses a renamed Bird Buddy event",
       "description": "An automation or script still triggers on `{legacy_event}`, which this integration replaced with `{event}`. Update those triggers to `{event}`, whose payload carries `postcard_id`, `feeder_id`, `species` and `media`. Automations built on the \"A new postcard is ready\" device trigger continue to work and need no change."
+    },
+    "go2rtc_stream_missing": {
+      "title": "Add {feeder} to the go2rtc add-on",
+      "description": "The go2rtc add-on is running, but it has no stream for {feeder} yet. To watch the live view in Apple Home or another program that plays RTSP, add this line under `streams:` in the add-on's configuration, indented by two spaces, and restart the add-on:\n\n```yaml\n{line}\n```\n\nThe line contains a secret, so do not share it. This message disappears by itself within about ten minutes. If you do not need this, choose Ignore."
     }
   }
 }

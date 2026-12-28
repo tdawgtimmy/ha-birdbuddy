@@ -19,6 +19,7 @@ from .const import (
 )
 from .coordinator import BirdBuddyDataUpdateCoordinator
 from .hass_util import _find_coordinator_by_feeder
+from .live_wake import async_setup_wake
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -45,6 +46,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """
     # This will register the services even if there's no ConfigEntry yet...
     _setup_services(hass)
+    async_setup_wake(hass)
     return True
 
 
